@@ -1,0 +1,587 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>SAM3 Data Engine</title>
+<style>
+:root {
+    --bg: #0f1115;
+    --panel: #161a22;
+    --panel-2: #1d222c;
+    --border: #2a313d;
+    --text: #e6e9ef;
+    --muted: #8a93a3;
+    --accent: #4ade80;
+    --accent-2: #f87171;
+    --warn: #fbbf24;
+    --primary: #6366f1;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text);
+             font: 14px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+h1 { font-size: 18px; margin: 0 0 4px 0; }
+h3 { font-size: 13px; margin: 16px 0 6px 0; color: var(--muted);
+     text-transform: uppercase; letter-spacing: 0.5px; }
+a { color: var(--primary); }
+
+.app { display: grid; grid-template-columns: 320px 1fr; height: 100vh; }
+
+.sidebar { background: var(--panel); border-right: 1px solid var(--border);
+           padding: 16px; overflow-y: auto; }
+.main    { padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+
+label { display: block; margin: 8px 0 4px; font-size: 12px; color: var(--muted); }
+input[type="text"], input[type="number"], select {
+    width: 100%; background: var(--panel-2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px;
+    font: inherit;
+}
+input[type="range"] { width: 100%; }
+button { background: var(--panel-2); color: var(--text);
+         border: 1px solid var(--border); border-radius: 6px;
+         padding: 7px 10px; font: inherit; cursor: pointer; width: 100%;
+         margin-top: 4px; }
+button:hover { background: #232a36; }
+button.primary { background: var(--primary); border-color: var(--primary); color: white; }
+button.primary:hover { background: #4f46e5; }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.row { display: flex; gap: 6px; }
+.row > * { flex: 1; }
+
+.legend { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.legend .dot { display: inline-block; width: 10px; height: 10px;
+               border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+.legend .pos { background: var(--accent); }
+.legend .neg { background: var(--accent-2); }
+
+.status { font-size: 12px; color: var(--muted); padding: 6px 0; min-height: 18px; }
+
+#canvas-wrap {
+    position: relative; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 8px; overflow: hidden; user-select: none;
+    display: flex; align-items: center; justify-content: center;
+    min-height: 300px;
+}
+#canvas-wrap canvas { display: block; cursor: crosshair; max-width: 100%; max-height: 70vh; }
+#canvas-wrap .empty { color: var(--muted); padding: 60px; text-align: center; }
+
+.viewer { display: flex; flex-direction: column; gap: 8px; }
+.viewer .panes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pane { background: var(--panel); border: 1px solid var(--border);
+        border-radius: 6px; overflow: hidden; }
+.pane.review { border-color: var(--accent-2); }
+.pane .imgwrap { position: relative; width: 100%; aspect-ratio: 16/9;
+                 background: black; }
+.pane .imgwrap img.frame, .pane .imgwrap canvas.over {
+    position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain;
+}
+.pane .label { padding: 6px 10px; font-size: 12px; color: var(--muted);
+               display: flex; justify-content: space-between; gap: 8px;
+               border-top: 1px solid var(--border); background: var(--panel-2); }
+.pane .label .badge {
+    background: var(--accent-2); color: white; padding: 1px 6px;
+    border-radius: 4px; font-size: 11px;
+}
+
+.viewer-controls {
+    display: flex; align-items: center; gap: 12px;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 6px; padding: 8px 12px;
+}
+.viewer-controls button { width: auto; padding: 5px 12px; margin: 0; }
+.viewer-controls .frame-info { color: var(--muted); font-size: 13px; }
+.viewer-controls .scrubber { flex: 1; }
+.viewer-controls .hint { color: var(--muted); font-size: 12px; }
+.viewer-controls .meta-block {
+    margin-left: auto; font-size: 12px; color: var(--muted);
+    display: flex; gap: 12px; flex-wrap: wrap;
+}
+
+.summary { background: var(--panel); border: 1px solid var(--border);
+           border-radius: 6px; padding: 10px 12px; font-size: 13px; }
+.summary code { background: var(--panel-2); padding: 1px 5px;
+                border-radius: 3px; font-size: 12px; }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; }
+.kv .k { color: var(--muted); }
+
+.spinner { display: inline-block; width: 12px; height: 12px;
+           border: 2px solid var(--border); border-top-color: var(--primary);
+           border-radius: 50%; animation: spin 0.8s linear infinite;
+           vertical-align: middle; margin-right: 6px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<div class="app">
+    <aside class="sidebar">
+        <h1>SAM3 Data Engine</h1>
+        <div class="legend">
+            <span class="dot pos"></span> left click = positive ·
+            <span class="dot neg"></span> right click = negative
+        </div>
+
+        <h3>1. Sequences</h3>
+        <label>Path on server — CSV manifest <em>or</em> folder of sequence subfolders</label>
+        <input id="path" type="text" value="data/examples"
+               placeholder="/abs/path/to/manifest.csv  or  /abs/path/to/sequences/" />
+        <div class="hint" style="font-size:11px;color:var(--muted);margin-top:4px">
+            CSV needs columns <code>image_path</code>, <code>sequence_id</code>.
+            A folder is treated as one sequence per immediate subfolder.
+        </div>
+        <button id="loadBtn">Load sequences</button>
+
+        <label style="margin-top:10px">Sequence</label>
+        <select id="seqSelect" disabled>
+            <option value="">— load a path first —</option>
+        </select>
+
+        <h3>2. Points</h3>
+        <div class="row">
+            <button id="undoBtn" title="Remove the last point">Undo</button>
+            <button id="clearBtn">Clear all</button>
+        </div>
+        <div id="pointsInfo" class="status">No points yet.</div>
+
+        <h3>3. Review thresholds</h3>
+        <label>Tracker score min: <span id="tsLbl">0.0</span></label>
+        <input id="trackScoreMin" type="range" min="-5" max="5" step="0.1" value="0" />
+
+        <label>Area shrink ratio min: <span id="arMinLbl">0.2</span></label>
+        <input id="areaRatioMin" type="range" min="0" max="1" step="0.05" value="0.2" />
+
+        <label>Area grow ratio max: <span id="arMaxLbl">5.0</span></label>
+        <input id="areaRatioMax" type="range" min="1" max="20" step="0.5" value="5" />
+
+        <h3>4. Output</h3>
+        <label>Output dir (blank = temp)</label>
+        <input id="outDir" type="text" placeholder="/tmp/my_annotations" />
+        <button id="runBtn" class="primary" disabled>Annotate sequence</button>
+
+        <div id="status" class="status"></div>
+    </aside>
+
+    <main class="main">
+        <div id="canvas-wrap">
+            <div class="empty">Load a sequence to get started.</div>
+        </div>
+
+        <div id="summary" class="summary" style="display:none"></div>
+
+        <div id="viewer" class="viewer" style="display:none">
+            <div class="panes">
+                <div class="pane" id="leftPane">
+                    <div class="imgwrap">
+                        <img class="frame" id="leftImg" />
+                        <canvas class="over" id="leftCv"></canvas>
+                    </div>
+                    <div class="label"><span>Reference (frame 0 + your points)</span></div>
+                </div>
+                <div class="pane" id="rightPane">
+                    <div class="imgwrap">
+                        <img class="frame" id="rightImg" />
+                        <canvas class="over" id="rightCv"></canvas>
+                    </div>
+                    <div class="label" id="rightLabel"><span>Tracked frame</span></div>
+                </div>
+            </div>
+            <div class="viewer-controls">
+                <button id="prevBtn" title="Previous frame (←)">←</button>
+                <button id="nextBtn" title="Next frame (→)">→</button>
+                <span class="frame-info" id="frameInfo">Frame 0 / 0</span>
+                <input id="scrubber" class="scrubber" type="range" min="0" max="0" value="0" step="1" />
+                <span class="hint">← / → to navigate</span>
+                <div class="meta-block" id="frameMeta"></div>
+            </div>
+        </div>
+    </main>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+
+const state = {
+    sequences: {},                   // seq_id -> {seq_id, name, n_frames, width, height, first_frame_url}
+    seqId: null,
+    frameW: 0, frameH: 0,           // native frame size (pixels)
+    canvasW: 0, canvasH: 0,         // canvas display size
+    points: [],                      // [{x, y, label}] in native pixels
+    firstFrameImg: null,             // HTMLImageElement
+    canvas: null,
+    ctx: null,
+    // populated after annotate
+    results: null,                   // array of FrameResult-like objects
+    currentIdx: 0,
+    runOutDir: null,
+    runFirstMaskUrl: null,           // mask url for frame 0 (for the left pane)
+};
+
+// ---- helpers ----------------------------------------------------------------
+
+function setStatus(msg, isError = false) {
+    const el = $("status");
+    el.style.color = isError ? "var(--accent-2)" : "var(--muted)";
+    el.textContent = msg;
+}
+
+function setPointsInfo() {
+    const pos = state.points.filter(p => p.label === 1).length;
+    const neg = state.points.filter(p => p.label === 0).length;
+    $("pointsInfo").textContent =
+        state.points.length === 0 ? "No points yet."
+        : `${pos} positive, ${neg} negative.`;
+    $("runBtn").disabled = !(state.seqId && pos > 0);
+}
+
+// ---- canvas: draw frame + points -------------------------------------------
+
+function fitCanvas() {
+    const wrap = $("canvas-wrap");
+    if (!state.firstFrameImg) return;
+    const maxW = wrap.clientWidth - 8;
+    const maxH = window.innerHeight * 0.70;
+    const r = Math.min(maxW / state.frameW, maxH / state.frameH, 1);
+    state.canvasW = Math.round(state.frameW * r);
+    state.canvasH = Math.round(state.frameH * r);
+    state.canvas.width = state.canvasW;
+    state.canvas.height = state.canvasH;
+    redraw();
+}
+
+function redraw() {
+    const ctx = state.ctx;
+    if (!ctx || !state.firstFrameImg) return;
+    ctx.clearRect(0, 0, state.canvasW, state.canvasH);
+    ctx.drawImage(state.firstFrameImg, 0, 0, state.canvasW, state.canvasH);
+
+    const sx = state.canvasW / state.frameW;
+    const sy = state.canvasH / state.frameH;
+    for (const p of state.points) {
+        const cx = p.x * sx, cy = p.y * sy;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 7, 0, 2 * Math.PI);
+        ctx.fillStyle = p.label === 1 ? "#4ade80" : "#f87171";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "white";
+        ctx.stroke();
+    }
+}
+
+function buildCanvas() {
+    const wrap = $("canvas-wrap");
+    wrap.innerHTML = "";
+    const cv = document.createElement("canvas");
+    wrap.appendChild(cv);
+    state.canvas = cv;
+    state.ctx = cv.getContext("2d");
+
+    // Suppress the browser context menu so we can use right-click.
+    cv.addEventListener("contextmenu", (e) => e.preventDefault());
+
+    cv.addEventListener("mousedown", (e) => {
+        if (!state.firstFrameImg) return;
+        if (e.button !== 0 && e.button !== 2) return;
+        e.preventDefault();
+        const rect = cv.getBoundingClientRect();
+        const cx = (e.clientX - rect.left) * (cv.width / rect.width);
+        const cy = (e.clientY - rect.top)  * (cv.height / rect.height);
+        const x = cx * (state.frameW / state.canvasW);
+        const y = cy * (state.frameH / state.canvasH);
+        const label = e.button === 0 ? 1 : 0;
+        state.points.push({ x, y, label });
+        redraw();
+        setPointsInfo();
+    });
+}
+
+window.addEventListener("resize", fitCanvas);
+
+// ---- handlers --------------------------------------------------------------
+
+async function loadSequences() {
+    const path = $("path").value.trim();
+    if (!path) { setStatus("Enter a CSV file or a folder path.", true); return; }
+    setStatus("Loading…");
+    $("loadBtn").disabled = true;
+    try {
+        const r = await fetch("/api/load_sequences", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ path }),
+        });
+        if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+        const data = await r.json();
+
+        state.sequences = {};
+        for (const s of data.sequences) state.sequences[s.seq_id] = s;
+
+        const sel = $("seqSelect");
+        sel.innerHTML = "";
+        for (const s of data.sequences) {
+            const opt = document.createElement("option");
+            opt.value = s.seq_id;
+            opt.textContent = `${s.name}  (${s.n_frames} frames, ${s.width}×${s.height})`;
+            sel.appendChild(opt);
+        }
+        sel.disabled = false;
+
+        const n = data.sequences.length;
+        setStatus(`Loaded ${n} sequence${n === 1 ? "" : "s"} from ${data.source}.`);
+
+        if (n > 0) {
+            sel.value = data.sequences[0].seq_id;
+            await selectSequence(sel.value);
+        }
+    } catch (err) {
+        setStatus(String(err), true);
+    } finally {
+        $("loadBtn").disabled = false;
+    }
+}
+
+async function selectSequence(seqId) {
+    const s = state.sequences[seqId];
+    if (!s) return;
+    state.seqId  = s.seq_id;
+    state.frameW = s.width;
+    state.frameH = s.height;
+    state.points = [];
+    state.results = null;
+    $("summary").style.display = "none";
+    $("viewer").style.display = "none";
+
+    await new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+            state.firstFrameImg = img;
+            buildCanvas();
+            fitCanvas();
+            setPointsInfo();
+            setStatus(`Sequence "${s.name}": ${s.n_frames} frames (${s.width}×${s.height}).`);
+            resolve();
+        };
+        img.onerror = () => { setStatus("Failed to load first frame.", true); resolve(); };
+        img.src = s.first_frame_url;
+    });
+}
+
+function undoPoint()  { state.points.pop(); redraw(); setPointsInfo(); }
+function clearPoints(){ state.points = [];  redraw(); setPointsInfo(); }
+
+async function runEngine() {
+    if (!state.seqId) return;
+    const points = state.points.map(p => [p.x, p.y, p.label]);
+    if (!points.some(p => p[2] === 1)) {
+        setStatus("Need at least one positive point.", true); return;
+    }
+    setStatus(`<span class="spinner"></span> Annotating ${state.seqId}…`);
+    $("runBtn").disabled = true;
+    $("summary").style.display = "none";
+    $("viewer").style.display = "none";
+    try {
+        const r = await fetch("/api/annotate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                seq_id: state.seqId,
+                points,
+                tracker_score_min: parseFloat($("trackScoreMin").value),
+                area_ratio_min:    parseFloat($("areaRatioMin").value),
+                area_ratio_max:    parseFloat($("areaRatioMax").value),
+                out_dir: $("outDir").value.trim() || null,
+            }),
+        });
+        if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+        const data = await r.json();
+        renderResults(data);
+        setStatus(`Done in ${data.results.length} frames.`);
+    } catch (err) {
+        setStatus(String(err), true);
+    } finally {
+        $("runBtn").disabled = false;
+    }
+}
+
+// ---- results: two-pane viewer ----------------------------------------------
+
+function renderResults(data) {
+    const review = data.results.filter(r => r.needs_review).length;
+    const empty  = data.results.filter(r => r.mask_area === 0).length;
+    const meanScore = data.results.length
+        ? data.results.reduce((a, r) => a + r.tracker_score, 0) / data.results.length
+        : 0;
+
+    $("summary").style.display = "";
+    $("summary").innerHTML = `
+        <div class="kv">
+          <span class="k">Frames</span><span>${data.results.length}</span>
+          <span class="k">Empty masks</span><span>${empty}</span>
+          <span class="k">Needs review</span><span>${review}</span>
+          <span class="k">Mean tracker score</span><span>${meanScore.toFixed(2)}</span>
+          <span class="k">Output dir</span><code>${data.out_dir}</code>
+          <span class="k">CSV</span><code>${data.annotations_csv}</code>
+        </div>`;
+
+    state.results = data.results;
+    state.runOutDir = data.out_dir;
+    state.runFirstMaskUrl = data.results[0]?.mask_url || null;
+    state.currentIdx = 0;
+
+    const viewer = $("viewer");
+    viewer.style.display = "";
+
+    const scrub = $("scrubber");
+    scrub.min = 0;
+    scrub.max = Math.max(0, data.results.length - 1);
+    scrub.value = 0;
+
+    drawLeftPane();
+    drawRightPane(0);
+}
+
+// Paint a yellow-tinted mask + (optional) bbox onto a target canvas
+// at the mask's native resolution. Returns a Promise.
+function paintMaskOverlay(targetCv, maskUrl, bbox, needsReview) {
+    return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+            const W = img.naturalWidth, H = img.naturalHeight;
+            targetCv.width = W; targetCv.height = H;
+            const ctx = targetCv.getContext("2d");
+            const off = document.createElement("canvas");
+            off.width = W; off.height = H;
+            const oc = off.getContext("2d");
+            oc.drawImage(img, 0, 0);
+            const id = oc.getImageData(0, 0, W, H);
+            const px = id.data;
+            for (let i = 0; i < px.length; i += 4) {
+                const v = px[i];
+                if (v > 127) {
+                    px[i] = 255; px[i+1] = 235; px[i+2] = 59; px[i+3] = 115;
+                } else {
+                    px[i+3] = 0;
+                }
+            }
+            oc.putImageData(id, 0, 0);
+            ctx.drawImage(off, 0, 0);
+            if (bbox) {
+                ctx.strokeStyle = needsReview ? "#f87171" : "#4ade80";
+                ctx.lineWidth = Math.max(2, Math.round(W / 600));
+                const [x1, y1, x2, y2] = bbox;
+                ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+            }
+            resolve();
+        };
+        img.onerror = () => resolve();
+        img.src = maskUrl;
+    });
+}
+
+function drawPointsOverlay(targetCv, points, frameW, frameH) {
+    targetCv.width = frameW;
+    targetCv.height = frameH;
+    const ctx = targetCv.getContext("2d");
+    ctx.clearRect(0, 0, frameW, frameH);
+    const r = Math.max(6, Math.round(frameW / 220));
+    for (const p of points) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r, 0, 2 * Math.PI);
+        ctx.fillStyle = p.label === 1 ? "#4ade80" : "#f87171";
+        ctx.fill();
+        ctx.lineWidth = Math.max(2, Math.round(frameW / 600));
+        ctx.strokeStyle = "white";
+        ctx.stroke();
+    }
+}
+
+function drawLeftPane() {
+    if (!state.results || !state.results.length) return;
+    const r0 = state.results[0];
+    $("leftImg").src = r0.frame_url;
+    // Tinted mask + bbox first, then dots on top.
+    paintMaskOverlay($("leftCv"), r0.mask_url, r0.bbox, r0.needs_review).then(() => {
+        // Re-paint with points layered on top.
+        const cv = $("leftCv");
+        const W = cv.width, H = cv.height;
+        // We need to blend: keep the existing overlay and add points.
+        const ctx = cv.getContext("2d");
+        const r = Math.max(6, Math.round(W / 220));
+        for (const p of state.points) {
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, r, 0, 2 * Math.PI);
+            ctx.fillStyle = p.label === 1 ? "#4ade80" : "#f87171";
+            ctx.fill();
+            ctx.lineWidth = Math.max(2, Math.round(W / 600));
+            ctx.strokeStyle = "white";
+            ctx.stroke();
+        }
+    });
+}
+
+function drawRightPane(idx) {
+    if (!state.results || !state.results.length) return;
+    const r = state.results[idx];
+    if (!r) return;
+    state.currentIdx = idx;
+
+    $("rightImg").src = r.frame_url;
+    paintMaskOverlay($("rightCv"), r.mask_url, r.bbox, r.needs_review);
+
+    const pane = $("rightPane");
+    pane.classList.toggle("review", r.needs_review);
+
+    $("rightLabel").innerHTML = `
+        <span>Frame ${r.frame_idx}</span>
+        ${r.needs_review ? '<span class="badge">REVIEW</span>' : ''}`;
+
+    $("frameInfo").textContent = `Frame ${idx + 1} / ${state.results.length}`;
+    $("frameMeta").innerHTML = `
+        <span>score=${r.tracker_score.toFixed(2)}</span>
+        <span>area=${r.mask_area}</span>
+        <span>ratio=${r.area_ratio.toFixed(2)}</span>`;
+
+    $("scrubber").value = idx;
+    $("prevBtn").disabled = idx === 0;
+    $("nextBtn").disabled = idx === state.results.length - 1;
+}
+
+function step(delta) {
+    if (!state.results) return;
+    const next = Math.max(0, Math.min(state.results.length - 1,
+                                      state.currentIdx + delta));
+    if (next !== state.currentIdx) drawRightPane(next);
+}
+
+// Arrow-key navigation. Ignore when typing in inputs.
+window.addEventListener("keydown", (e) => {
+    const tag = (e.target && e.target.tagName) || "";
+    if (tag === "INPUT" || tag === "TEXTAREA") return;
+    if (!state.results) return;
+    if (e.key === "ArrowLeft")  { step(-1); e.preventDefault(); }
+    else if (e.key === "ArrowRight") { step(+1); e.preventDefault(); }
+    else if (e.key === "Home")  { drawRightPane(0); e.preventDefault(); }
+    else if (e.key === "End")   { drawRightPane(state.results.length - 1); e.preventDefault(); }
+});
+
+// ---- wire up ---------------------------------------------------------------
+
+$("loadBtn").addEventListener("click", loadSequences);
+$("seqSelect").addEventListener("change", (e) => {
+    if (e.target.value) selectSequence(e.target.value);
+});
+$("undoBtn").addEventListener("click", undoPoint);
+$("clearBtn").addEventListener("click", clearPoints);
+$("runBtn").addEventListener("click", runEngine);
+$("prevBtn").addEventListener("click", () => step(-1));
+$("nextBtn").addEventListener("click", () => step(+1));
+$("scrubber").addEventListener("input", (e) => drawRightPane(parseInt(e.target.value, 10)));
+
+for (const [id, lbl] of [["trackScoreMin","tsLbl"], ["areaRatioMin","arMinLbl"], ["areaRatioMax","arMaxLbl"]]) {
+    const inp = $(id), out = $(lbl);
+    inp.addEventListener("input", () => out.textContent = parseFloat(inp.value).toFixed(2));
+}
+setPointsInfo();
+</script>
+</body>
+</html>
